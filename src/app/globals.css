@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #fff7f8;
+  --foreground: #2a0309;
 }
 
 @theme inline {
@@ -12,15 +12,42 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+body {
+  background-color: #fff7f8;
+  background-image:
+    radial-gradient(circle at 10% 8%, rgba(239, 68, 68, 0.16), transparent 40%),
+    radial-gradient(circle at 90% 14%, rgba(37, 99, 235, 0.16), transparent 38%),
+    radial-gradient(circle at 82% 88%, rgba(59, 130, 246, 0.14), transparent 42%),
+    radial-gradient(circle at 18% 92%, rgba(200, 30, 58, 0.12), transparent 44%);
+  background-attachment: fixed;
+  color: var(--foreground);
+  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+.glass-card {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(200, 30, 58, 0.18);
+  box-shadow: 0 8px 24px -8px rgba(127, 16, 32, 0.09);
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-area {
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
 }
