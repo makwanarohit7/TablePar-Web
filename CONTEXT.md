@@ -19,6 +19,9 @@ Next.js `16.5.1` (App Router, Turbopack, Tailwind CSS v4, TypeScript) restaurant
 - `src/app/(pos)/orders/page.tsx` — Active table orders overview & quick order opener.
 - `src/app/(pos)/orders/[tableId]/page.tsx` — Dynamic table ordering entry routing to `TableOrderScreen`.
 - `src/app/(pos)/kitchen/page.tsx` — Live Kitchen Display System (`PENDING` -> `PREPARING` -> `READY`).
+- `src/app/(pos)/qr-tables/page.tsx` — **Edition 2 Table QR Studio**: searchable QR grid for all tables, copy link, live preview link, and batch/single 6-up A4 Table QR Standees PDF export (`src/lib/table-qr-pdf.ts`).
+- `src/app/(pos)/express/page.tsx` — **Edition 3 Fast-Food Express POS**: 2-tap Counter/Parcel billing, live GST calculation, 1-tap Cash/UPI/Card settlement, sequential `TOK-001` tokens & 58mm/80mm PDF slip download.
+- `src/app/q/[slug]/[tableNumber]/page.tsx` & `src/components/qr/CustomerQrDiningView.tsx` — **Edition 2 Public Customer Table QR Dining App** (no login required): browse active menu, add dish notes, send order straight to Kitchen KDS, track cooking status, generate GST bill, pay via UPI Intent / QR, and download 80mm/A4 PDF receipt.
 - `src/app/(pos)/invoices/page.tsx` — Filterable invoices table (`desktop`) & mobile card list (`md:hidden`).
 - `src/app/(pos)/invoices/[id]/page.tsx` — Invoice detail wrapper loading `InvoiceDetailScreen`.
 - `src/app/(pos)/reports/page.tsx` — Custom date-range sales filtering, payment totals, top selling items leaderboard & CSV download.

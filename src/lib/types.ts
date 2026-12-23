@@ -114,6 +114,8 @@ export interface Order {
   tableId: string;
   createdById: string;
   orderNumber: string;
+  source?: 'POS' | 'QR_MENU' | 'EXPRESS';
+  tokenNumber?: string;
   status: OrderStatus;
   kitchenStatus?: KitchenStatus;
   subtotal: number;
@@ -141,6 +143,8 @@ export interface Invoice {
   orderId: string;
   tableNumber: string;
   invoiceNumber: string;
+  tokenNumber?: string;
+  orderMode?: 'DINE_IN' | 'QR_SELF' | 'EXPRESS_COUNTER' | 'EXPRESS_PARCEL';
   cashierName?: string;
   customerName?: string;
   customerPhone?: string;
@@ -176,6 +180,7 @@ export interface RestaurantSetting {
   timezone: string;
   invoicePrefix: string;
   nextInvoiceSeq: number;
+  nextExpressToken?: number;
   taxMode: TaxMode;
   defaultTaxRate: number;
   enableRounding: boolean;

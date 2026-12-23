@@ -251,6 +251,38 @@ interface PosContextValue {
   ) => void;
   updateKitchenStatus: (orderId: string, kitchenStatus: KitchenStatus) => void;
 
+  // QR Self-Ordering & Express Quick Bill
+  submitCustomerQrOrder: (input: {
+    restaurantId: string;
+    tableNumber: string;
+    items: { productId: string; quantity: number; notes?: string }[];
+    customerName?: string;
+    customerPhone?: string;
+    orderNotes?: string;
+  }) => ActionResult;
+  generateCustomerQrInvoice: (input: {
+    restaurantId: string;
+    orderId: string;
+    customerName?: string;
+    customerPhone?: string;
+  }) => ActionResult;
+  recordCustomerQrPayment: (input: {
+    restaurantId: string;
+    invoiceId: string;
+    method: PaymentMethod;
+    amount: number;
+    reference?: string;
+  }) => ActionResult;
+  checkoutExpressOrder: (input: {
+    items: { productId: string; quantity: number }[];
+    method: PaymentMethod;
+    orderType: 'COUNTER' | 'PARCEL';
+    discountAmount?: number;
+    customerName?: string;
+    customerPhone?: string;
+    reference?: string;
+  }) => ActionResult & { tokenNumber?: string };
+
   // Invoices & Payments
   generateInvoiceFromOrder: (
     orderId: string,
@@ -1501,6 +1533,461 @@ export function PosStoreProvider({ children }: { children: ReactNode }) {
     [tenantId],
   );
 
+  const checkoutExpressOrder = useCallback(
+    (input: {
+      items: { productId: string; quantity: number }[];
+      method: PaymentMethod;
+      orderType: 'COUNTER' | 'PARCEL';
+      discountAmount?: number;
+      customerName?: string;
+      customerPhone?: string;
+      reference?: string;
+    }): ActionResult & { tokenNumber?: string } => {
+      if (!tenantId) return { ok: false, error: 'No active restaurant.' };
+      if (input.items.length === 0) {
+        return { ok: false, error: 'Tap at least one item to generate bill.' };
+      }
+
+      const settingsForTenant =
+        db.settings.find((s) => s.restaurantId === tenantId) ?? null;
+      const prefix = settingsForTenant?.invoicePrefix || 'INV';
+      const invSeq = settingsForTenant?.nextInvoiceSeq ?? 1;
+      const tokenSeq = settingsForTenant?.nextExpressToken ?? 1;
+      const invoiceNumber = `${prefix}-${String(invSeq).padStart(4, '0')}`;
+      const tokenNumber = `TOK-${String(tokenSeq).padStart(3, '0')}`;
+
+      const orderId = makeId('ord');
+      const invoiceId = makeId('inv');
+      const nowIso = new Date().toISOString();
+
+      const builtItems: OrderItem[] = [];
+      for (const reqItem of input.items) {
+        const prod = db.products.find(
+          (p) =>
+            p.id === reqItem.productId &&
+            p.restaurantId === tenantId &&
+            p.isAvailable,
+        );
+        if (!prod || reqItem.quantity <= 0) continue;
+        builtItems.push({
+          id: makeId('oi'),
+          restaurantId: tenantId,
+          orderId,
+          productId: prod.id,
+          productNameSnapshot: prod.name,
+          unitPriceSnapshot: prod.price,
+          taxRateSnapshot: prod.taxRate,
+          quantity: reqItem.quantity,
+          lineTotal: round2(prod.price * reqItem.quantity),
+        });
+      }
+
+      if (builtItems.length === 0) {
+        return { ok: false, error: 'Selected items are unavailable.' };
+      }
+
+      const totals = calculateOrderTotals({
+        items: builtItems,
+        discountAmount: input.discountAmount ?? 0,
+        taxMode: settingsForTenant?.taxMode ?? 'EXCLUSIVE',
+        enableRounding: settingsForTenant?.enableRounding ?? true,
+      });
+
+      const tableLabel =
+        input.orderType === 'PARCEL'
+          ? `Parcel (${tokenNumber})`
+          : `Counter (${tokenNumber})`;
+
+      const newOrder: Order = {
+        id: orderId,
+        restaurantId: tenantId,
+        tableId: `${tenantId}-express`,
+        createdById: currentUser?.id ?? 'express-pos',
+        orderNumber: tokenNumber,
+        source: 'EXPRESS',
+        tokenNumber,
+        status: 'COMPLETED',
+        kitchenStatus: 'PENDING',
+        subtotal: totals.subtotal,
+        discountAmount: totals.discountAmount,
+        taxAmount: totals.taxAmount,
+        grandTotal: totals.grandTotal,
+        openedAt: nowIso,
+        closedAt: nowIso,
+        items: builtItems,
+      };
+
+      const newInvoice: Invoice = {
+        id: invoiceId,
+        restaurantId: tenantId,
+        orderId,
+        tableNumber: tableLabel,
+        invoiceNumber,
+        tokenNumber,
+        orderMode:
+          input.orderType === 'PARCEL' ? 'EXPRESS_PARCEL' : 'EXPRESS_COUNTER',
+        cashierName: currentUser?.name ?? 'Express Counter',
+        customerName: input.customerName?.trim() || undefined,
+        customerPhone: input.customerPhone?.trim() || undefined,
+        subtotal: totals.subtotal,
+        discountAmount: totals.discountAmount,
+        taxAmount: totals.taxAmount,
+        roundOffAmount: totals.roundOffAmount,
+        grandTotal: totals.grandTotal,
+        paidAmount: totals.grandTotal,
+        status: 'PAID',
+        reprintCount: 0,
+        issuedAt: nowIso,
+        lineItemsSnapshot: builtItems.map((it) => ({
+          productName: it.productNameSnapshot,
+          unitPrice: it.unitPriceSnapshot,
+          taxRate: it.taxRateSnapshot,
+          quantity: it.quantity,
+          lineTotal: it.lineTotal,
+        })),
+      };
+
+      const newPayment = {
+        id: makeId('pay'),
+        restaurantId: tenantId,
+        invoiceId,
+        recordedById: currentUser?.id ?? 'express-pos',
+        method: input.method,
+        amount: totals.grandTotal,
+        reference: input.reference?.trim() || `Express ${tokenNumber}`,
+        paidAt: nowIso,
+      };
+
+      setDb((prev) => ({
+        ...prev,
+        orders: [newOrder, ...prev.orders],
+        invoices: [newInvoice, ...prev.invoices],
+        payments: [newPayment, ...prev.payments],
+        settings: prev.settings.map((s) =>
+          s.restaurantId === tenantId
+            ? {
+                ...s,
+                nextInvoiceSeq: invSeq + 1,
+                nextExpressToken: tokenSeq + 1,
+              }
+            : s,
+        ),
+      }));
+
+      return { ok: true, id: invoiceId, tokenNumber };
+    },
+    [currentUser, db.products, db.settings, tenantId],
+  );
+
+  const submitCustomerQrOrder = useCallback(
+    (input: {
+      restaurantId: string;
+      tableNumber: string;
+      items: { productId: string; quantity: number; notes?: string }[];
+      customerName?: string;
+      customerPhone?: string;
+      orderNotes?: string;
+    }): ActionResult => {
+      const rest = db.restaurants.find((r) => r.id === input.restaurantId);
+      if (!rest || rest.status === 'SUSPENDED') {
+        return { ok: false, error: 'Restaurant is currently unavailable.' };
+      }
+      const table = db.tables.find(
+        (t) =>
+          t.restaurantId === input.restaurantId &&
+          t.tableNumber.toLowerCase() === input.tableNumber.toLowerCase() &&
+          t.isActive,
+      );
+      if (!table) {
+        return { ok: false, error: 'Table not found or inactive.' };
+      }
+      if (input.items.length === 0) {
+        return { ok: false, error: 'Add at least one dish before ordering.' };
+      }
+
+      const nowIso = new Date().toISOString();
+      const targetOrder = db.orders.find(
+        (o) =>
+          o.restaurantId === input.restaurantId &&
+          o.tableId === table.id &&
+          (o.status === 'OPEN' || o.status === 'SENT'),
+      );
+      const settingsForRest =
+        db.settings.find((s) => s.restaurantId === input.restaurantId) ?? null;
+
+      const orderId = targetOrder?.id ?? makeId('ord');
+      const incomingItems: OrderItem[] = [];
+      for (const req of input.items) {
+        const prod = db.products.find(
+          (p) =>
+            p.id === req.productId &&
+            p.restaurantId === input.restaurantId &&
+            p.isAvailable,
+        );
+        if (!prod || req.quantity <= 0) continue;
+        incomingItems.push({
+          id: makeId('oi'),
+          restaurantId: input.restaurantId,
+          orderId,
+          productId: prod.id,
+          productNameSnapshot: prod.name,
+          unitPriceSnapshot: prod.price,
+          taxRateSnapshot: prod.taxRate,
+          quantity: req.quantity,
+          notes: req.notes?.trim() || undefined,
+          lineTotal: round2(prod.price * req.quantity),
+        });
+      }
+
+      if (incomingItems.length === 0) {
+        return { ok: false, error: 'Selected items are currently unavailable.' };
+      }
+
+      const mergedItems = [...(targetOrder?.items ?? [])];
+      for (const inc of incomingItems) {
+        const matchIdx = mergedItems.findIndex(
+          (m) => m.productId === inc.productId && (m.notes ?? '') === (inc.notes ?? ''),
+        );
+        if (matchIdx >= 0) {
+          const prevItem = mergedItems[matchIdx];
+          const nextQty = prevItem.quantity + inc.quantity;
+          mergedItems[matchIdx] = {
+            ...prevItem,
+            quantity: nextQty,
+            lineTotal: round2(prevItem.unitPriceSnapshot * nextQty),
+          };
+        } else {
+          mergedItems.push(inc);
+        }
+      }
+
+      const totals = calculateOrderTotals({
+        items: mergedItems,
+        discountAmount: targetOrder?.discountAmount ?? 0,
+        taxMode: settingsForRest?.taxMode ?? 'EXCLUSIVE',
+        enableRounding: settingsForRest?.enableRounding ?? true,
+      });
+
+      const orderCount =
+        db.orders.filter((o) => o.restaurantId === input.restaurantId).length +
+        1001;
+      const guestTag = input.customerName?.trim()
+        ? `Guest: ${input.customerName.trim()}`
+        : 'Table QR Self-Order';
+      const combinedNotes = [
+        targetOrder?.notes,
+        input.orderNotes?.trim() ? `${guestTag} (${input.orderNotes.trim()})` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
+      setDb((prev) => ({
+        ...prev,
+        orders: targetOrder
+          ? prev.orders.map((o) =>
+              o.id === targetOrder.id
+                ? {
+                    ...o,
+                    source: 'QR_MENU',
+                    status: 'SENT',
+                    kitchenStatus: 'PENDING',
+                    notes: combinedNotes || o.notes,
+                    subtotal: totals.subtotal,
+                    taxAmount: totals.taxAmount,
+                    grandTotal: totals.grandTotal,
+                    items: mergedItems,
+                  }
+                : o,
+            )
+          : [
+              ...prev.orders,
+              {
+                id: orderId,
+                restaurantId: input.restaurantId,
+                tableId: table.id,
+                createdById: 'customer-qr',
+                orderNumber: `ORD-${orderCount}`,
+                source: 'QR_MENU',
+                status: 'SENT',
+                kitchenStatus: 'PENDING',
+                notes: combinedNotes || guestTag,
+                subtotal: totals.subtotal,
+                discountAmount: 0,
+                taxAmount: totals.taxAmount,
+                grandTotal: totals.grandTotal,
+                openedAt: nowIso,
+                items: mergedItems,
+              },
+            ],
+        tables: prev.tables.map((t) =>
+          t.id === table.id ? { ...t, status: 'OCCUPIED' } : t,
+        ),
+        auditLogs: [
+          {
+            id: makeId('aud'),
+            restaurantId: input.restaurantId,
+            actorUserId: 'customer-qr',
+            actorName: input.customerName?.trim() || `Table ${table.tableNumber} Guest`,
+            action: 'CUSTOMER_QR_ORDER',
+            entityType: 'ORDER',
+            entityId: orderId,
+            reason: `Self-ordered ${incomingItems.length} line(s) from QR on ${table.tableNumber}`,
+            createdAt: nowIso,
+          },
+          ...prev.auditLogs,
+        ],
+      }));
+
+      return { ok: true, id: orderId };
+    },
+    [db.orders, db.products, db.restaurants, db.settings, db.tables],
+  );
+
+  const generateCustomerQrInvoice = useCallback(
+    (input: {
+      restaurantId: string;
+      orderId: string;
+      customerName?: string;
+      customerPhone?: string;
+    }): ActionResult => {
+      const order = db.orders.find(
+        (o) => o.id === input.orderId && o.restaurantId === input.restaurantId,
+      );
+      if (!order || order.items.length === 0) {
+        return { ok: false, error: 'Order not found or has no items.' };
+      }
+      const existing = db.invoices.find(
+        (i) => i.orderId === order.id && i.restaurantId === input.restaurantId,
+      );
+      if (existing) {
+        return { ok: true, id: existing.id };
+      }
+      const settingsForRest =
+        db.settings.find((s) => s.restaurantId === input.restaurantId) ?? null;
+      const prefix = settingsForRest?.invoicePrefix || 'INV';
+      const seq = settingsForRest?.nextInvoiceSeq ?? 1;
+      const invoiceNumber = `${prefix}-${String(seq).padStart(4, '0')}`;
+      const totals = calculateOrderTotals({
+        items: order.items,
+        discountAmount: order.discountAmount,
+        taxMode: settingsForRest?.taxMode ?? 'EXCLUSIVE',
+        enableRounding: settingsForRest?.enableRounding ?? true,
+      });
+      const table = db.tables.find((t) => t.id === order.tableId);
+      const invoiceId = makeId('inv');
+      const nowIso = new Date().toISOString();
+
+      const newInv: Invoice = {
+        id: invoiceId,
+        restaurantId: input.restaurantId,
+        orderId: order.id,
+        tableNumber: table?.tableNumber ?? 'Table',
+        invoiceNumber,
+        orderMode: 'QR_SELF',
+        cashierName: 'Table QR Self-Checkout',
+        customerName: input.customerName?.trim() || undefined,
+        customerPhone: input.customerPhone?.trim() || undefined,
+        subtotal: totals.subtotal,
+        discountAmount: totals.discountAmount,
+        taxAmount: totals.taxAmount,
+        roundOffAmount: totals.roundOffAmount,
+        grandTotal: totals.grandTotal,
+        paidAmount: 0,
+        status: 'UNPAID',
+        reprintCount: 0,
+        issuedAt: nowIso,
+        lineItemsSnapshot: order.items.map((item) => ({
+          productName: item.productNameSnapshot,
+          unitPrice: item.unitPriceSnapshot,
+          taxRate: item.taxRateSnapshot,
+          quantity: item.quantity,
+          notes: item.notes,
+          lineTotal: item.lineTotal,
+        })),
+      };
+
+      setDb((prev) => ({
+        ...prev,
+        invoices: [newInv, ...prev.invoices],
+        orders: prev.orders.map((o) =>
+          o.id === order.id
+            ? {
+                ...o,
+                status: 'COMPLETED',
+                closedAt: nowIso,
+                subtotal: totals.subtotal,
+                taxAmount: totals.taxAmount,
+                grandTotal: totals.grandTotal,
+              }
+            : o,
+        ),
+        tables: prev.tables.map((t) =>
+          t.id === order.tableId ? { ...t, status: 'AVAILABLE' } : t,
+        ),
+        settings: prev.settings.map((s) =>
+          s.restaurantId === input.restaurantId
+            ? { ...s, nextInvoiceSeq: seq + 1 }
+            : s,
+        ),
+      }));
+
+      return { ok: true, id: invoiceId };
+    },
+    [db.invoices, db.orders, db.settings, db.tables],
+  );
+
+  const recordCustomerQrPayment = useCallback(
+    (input: {
+      restaurantId: string;
+      invoiceId: string;
+      method: PaymentMethod;
+      amount: number;
+      reference?: string;
+    }): ActionResult => {
+      const inv = db.invoices.find(
+        (i) => i.id === input.invoiceId && i.restaurantId === input.restaurantId,
+      );
+      if (!inv) return { ok: false, error: 'Invoice not found.' };
+      if (inv.status === 'VOID') {
+        return { ok: false, error: 'Cannot pay a voided invoice.' };
+      }
+      const remaining = round2(Math.max(0, inv.grandTotal - inv.paidAmount));
+      if (remaining <= 0) {
+        return { ok: true, id: inv.id };
+      }
+      const payAmt = round2(Math.min(input.amount, remaining));
+      const newPaid = round2(inv.paidAmount + payAmt);
+      const nextStatus: Invoice['status'] =
+        newPaid >= inv.grandTotal ? 'PAID' : 'PARTIALLY_PAID';
+      const nowIso = new Date().toISOString();
+
+      setDb((prev) => ({
+        ...prev,
+        payments: [
+          {
+            id: makeId('pay'),
+            restaurantId: input.restaurantId,
+            invoiceId: inv.id,
+            recordedById: 'customer-qr',
+            method: input.method,
+            amount: payAmt,
+            reference: input.reference?.trim() || 'QR Self-Pay',
+            paidAt: nowIso,
+          },
+          ...prev.payments,
+        ],
+        invoices: prev.invoices.map((i) =>
+          i.id === inv.id
+            ? { ...i, paidAmount: newPaid, status: nextStatus }
+            : i,
+        ),
+      }));
+
+      return { ok: true, id: inv.id };
+    },
+    [db.invoices],
+  );
+
   const generateInvoiceFromOrder = useCallback(
     (
       orderId: string,
@@ -1937,6 +2424,10 @@ export function PosStoreProvider({ children }: { children: ReactNode }) {
     updateOrderDetails,
     updateOrderStatus,
     updateKitchenStatus,
+    submitCustomerQrOrder,
+    generateCustomerQrInvoice,
+    recordCustomerQrPayment,
+    checkoutExpressOrder,
     generateInvoiceFromOrder,
     updateInvoiceCustomer,
     recordPayment,

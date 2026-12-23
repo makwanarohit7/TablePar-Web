@@ -178,6 +178,21 @@ export default function LoginPage() {
               </button>
             ))}
           </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-2 border-t border-rose-200/70 pt-3">
+            <Link
+              href="/q/demo-bistro/T04"
+              className="rounded-xl border border-blue-300/80 bg-blue-50/80 px-3 py-2 text-center text-xs font-bold text-blue-700 hover:bg-blue-100"
+            >
+              V2: QR Table T04 →
+            </Link>
+            <Link
+              href="/express"
+              className="rounded-xl border border-rose-300/80 bg-rose-50/80 px-3 py-2 text-center text-xs font-bold text-rose-800 hover:bg-rose-100"
+            >
+              V3: Fast-Food Bill →
+            </Link>
+          </div>
         </div>
       </div>
     </main>

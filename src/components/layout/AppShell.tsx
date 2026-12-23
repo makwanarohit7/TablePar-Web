@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   LogOut,
   Menu,
+  QrCode,
   Receipt,
   RotateCcw,
   Settings,
@@ -16,6 +17,7 @@ import {
   Users,
   UtensilsCrossed,
   X,
+  Zap,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -57,6 +59,18 @@ const demoRoleViews = [
     restId: 'rest-demo-bistro',
     label: 'Cashier View',
     href: '/invoices',
+  },
+  {
+    userId: 'user-owner',
+    restId: 'rest-demo-bistro',
+    label: 'QR Table Menu',
+    href: '/q/demo-bistro/T04',
+  },
+  {
+    userId: 'user-cashier',
+    restId: 'rest-demo-bistro',
+    label: 'Fast-Food Express',
+    href: '/express',
   },
   {
     userId: 'user-spice-owner',
@@ -107,6 +121,20 @@ const navItems: NavItem[] = [
     shortLabel: 'Orders',
     icon: <ClipboardList className="h-4 w-4" />,
     roles: ['OWNER', 'ADMIN', 'CASHIER', 'WAITER'],
+  },
+  {
+    href: '/qr-tables',
+    label: 'Table QRs',
+    shortLabel: 'QRs',
+    icon: <QrCode className="h-4 w-4" />,
+    roles: ['OWNER', 'ADMIN', 'CASHIER', 'WAITER'],
+  },
+  {
+    href: '/express',
+    label: 'Express Bill',
+    shortLabel: 'Express',
+    icon: <Zap className="h-4 w-4" />,
+    roles: ['OWNER', 'ADMIN', 'CASHIER'],
   },
   {
     href: '/reports',
